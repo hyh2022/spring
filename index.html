@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>骏马迎春 · 烟花拖尾·圆形炸开</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            min-height: 100vh;
+            background: linear-gradient(145deg, #701414, #3d0505);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: '华文楷体', 'KaiTi', 'Microsoft YaHei', serif;
+            padding: 20px;
+        }
+        .canvas-container {
+            border-radius: 60px 60px 40px 40px;
+            box-shadow: 0 30px 50px rgba(0,0,0,0.7), 0 0 0 10px #f5cf5c, 0 0 0 16px #b33e3e;
+            background: #a12222;
+            padding: 18px;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            max-width: 1300px;
+            height: auto;
+            border-radius: 40px;
+            background: #8f1a1a;
+            cursor: pointer;
+            box-shadow: inset 0 0 40px #ffbb33;
+        }
+        .caption {
+            text-align: center;
+            margin-top: 22px;
+            color: #ffdb7c;
+            text-shadow: 3px 3px 0 #8b0000;
+            font-size: 1.6rem;
+            letter-spacing: 8px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+<div style="display: flex; flex-direction: column; align-items: center;">
+    <div class="canvas-container">
+        <canvas id="newYearCanvas" width="1300" height="650"></canvas>
+    </div>
+    <div class="caption">🐴 一马当先 · 福倒满天 🎆</div>
+</div>
+<script>
+(function() {
+    const canvas = document.getElementById('newYearCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // ========== 尺寸 ==========
+    const W = canvas.width;
+    const H = canvas.height;
+
+    // ========== 状态控制 ==========
+    let currentPhase = 'splash';        // splash, countdown, horseIn, horseOut, fu, blessings
+    let phaseStartTime = performance.now();
+
+    // 动画变量
+    let horseX = -300;                  // 马的左边界
+    let bannerX = 400;                  // 横幅左边界 (初始)
+    let finalHorseX = 280;              // 将在horseIn结束后更新
+    let finalBannerX = 500;              // 横幅最终固定坐标
+
+    // 福字动画
+    let fuAlpha = 0;
+    let fuRotation = 0;                  // 0~PI
+
+    // 祝福语淡入
+    let blessingAlpha = 0;
+
+    // ========== 尺寸参数 ==========
+    const HORSE_WIDTH = 120;             // 马占位宽度
+    const BANNER_WIDTH = 460;             // 横幅宽度
+    const BANNER_HEIGHT = 110;            // 横幅高度
+    const OFFSET = 25;                    // 马与横幅间距
+    const BANNER_TO_HORSE = HORSE_WIDTH + OFFSET;
+
+    const TARGET_BANNER_X = (W - BANNER_WIDTH) / 2;   // 420
+    const TARGET_HORSE_X_FINAL = TARGET_BANNER_X - BANNER_TO_HORSE; // 275
+    const EXIT_HORSE_X = W + 300;
+
+    const HORSE_Y = 270;                  // 马的Y坐标
+    const FU_X = 950;
+    const FU_Y = 420;
+
+    const blessings = [
+        "🐎 一马当先 · 万事如意",
+        "🧧 龙马精神 · 阖家安康",
+        "🏮 马到成功 · 财源广进",
+        "✨ 新春大吉 · 福星高照"
+    ];
+
+    // ========== 烟花特效 (带拖尾) ==========
+    // 工具函数
+    const random = (min, max) => Math.random() * (max - min) + min;
+    const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+    // 向量类
+    class Vector {
+        constructor(x = 0, y = 0) {
+            this.x = x;
+            this.y = y;
+        }
+        add(v) {
+            this.x += v.x;
+            this.y += v.y;
+            return this;
+        }
+        scale(s) {
+            this.x *= s;
+            this.y *= s;
+            return this;
+        }
+        static add(v1, v2) {
+            return new Vector(v1.x + v2.x, v1.y + v2.y);
+        }
+        static scale(v, s) {
+            return new Vector(v.x * s, v.y * s);
+        }
+    }
+
+    // 粒子类（带拖尾）
+    class Particle {
+        constructor(x, y, velocity, color, isFirework = false) {
+            this.pos = new Vector(x, y);
+            this.vel = velocity;
+            this.color = color;
+            this.isFirework = isFirework;
+            this.life = isFirework ? 40 : randomInt(60, 100);
+            this.size = isFirework ? random(3, 5) : random(2, 4);
+            this.gravity = isFirework ? 0.03 : 0.1;
+            this.trail = []; // 用于拖尾的历史位置
+            this.trailLength = 5; // 拖尾长度
+        }
+
+        update() {
+            // 保存当前位置到拖尾
+            this.trail.push({ x: this.pos.x, y: this.pos.y });
+            if (this.trail.length > this.trailLength) this.trail.shift();
+
+            this.vel.y += this.gravity;
+            this.vel.scale(0.99);
+            this.pos.add(this.vel);
+            this.life--;
+            return this.life > 0;
+        }
+
+        draw() {
+            const alpha = this.life / (this.isFirework ? 40 : 100);
+            ctx.save();
+            ctx.globalAlpha = alpha * 0.9;
+
+            // 绘制拖尾
+            if (this.trail.length > 1) {
+                for (let i = 0; i < this.trail.length - 1; i++) {
+                    const p = this.trail[i];
+                    const np = this.trail[i + 1];
+                    const trailAlpha = (i / this.trail.length) * alpha;
+                    ctx.globalAlpha = trailAlpha * 0.6;
+                    ctx.beginPath();
+                    ctx.moveTo(p.x, p.y);
+                    ctx.lineTo(np.x, np.y);
+                    ctx.strokeStyle = this.color;
+                    ctx.lineWidth = this.size * 0.8;
+                    ctx.stroke();
+                }
+            }
+
+            // 绘制粒子本身
+            ctx.globalAlpha = alpha;
+            ctx.shadowColor = this.color;
+            ctx.shadowBlur = 12;
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.pos.x, this.pos.y, this.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    // 烟花类
+    class Firework {
+        constructor(x = null) {
+            this.color = `hsl(${randomInt(20, 50)}, 95%, 65%)`; // 暖色
+            this.particles = [];
+            this.isExploded = false;
+            const startX = x !== null ? x : randomInt(120, W - 120);
+            const startY = H + 10;
+            this.fireworkParticle = new Particle(
+                startX, startY,
+                new Vector(random(-0.8, 0.8), random(-9, -6)),
+                this.color,
+                true
+            );
+            this.explosionHeight = randomInt(H * 0.2, H * 0.6);
+        }
+
+        update() {
+            if (!this.isExploded) {
+                const alive = this.fireworkParticle.update();
+                if (!alive || this.fireworkParticle.pos.y <= this.explosionHeight) {
+                    this.explode();
+                    this.isExploded = true;
+                }
+                return true;
+            } else {
+                this.particles = this.particles.filter(p => p.update());
+                return this.particles.length > 0;
+            }
+        }
+
+        draw() {
+            if (!this.isExploded) {
+                this.fireworkParticle.draw();
+            } else {
+                this.particles.forEach(p => p.draw());
+            }
+        }
+
+        explode() {
+            const count = randomInt(80, 150);
+            const baseX = this.fireworkParticle.pos.x;
+            const baseY = this.fireworkParticle.pos.y;
+            const baseColor = this.color;
+
+            for (let i = 0; i < count; i++) {
+                const angle = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+                const speed = random(3, 8);
+                const vx = Math.cos(angle) * speed * (Math.random() * 0.5 + 0.7);
+                const vy = Math.sin(angle) * speed * (Math.random() * 0.5 + 0.7);
+                const hue = (parseInt(baseColor.match(/hsl\((\d+)/)?.[1] || '30') + (Math.random() * 30 - 15)) % 360;
+                const color = `hsl(${hue}, 100%, 65%)`;
+
+                this.particles.push(new Particle(
+                    baseX, baseY,
+                    new Vector(vx, vy),
+                    color,
+                    false
+                ));
+            }
+        }
+    }
+
+    // 烟花管理
+    let fireworks = [];
+    const MAX_FIREWORKS = 10;
+    const AUTO_SPAWN_RATE = 0.4;
+
+    function spawnFirework() {
+        if (fireworks.length >= MAX_FIREWORKS) return;
+        fireworks.push(new Firework());
+    }
+
+    function spawnFireworkAt(x) {
+        if (fireworks.length >= MAX_FIREWORKS) return;
+        fireworks.push(new Firework(x));
+    }
+
+    function updateFireworks() {
+        if (Math.random() < AUTO_SPAWN_RATE && fireworks.length < MAX_FIREWORKS) {
+            spawnFirework();
+        }
+        fireworks = fireworks.filter(fw => fw.update());
+    }
+
+    function drawFireworks() {
+        fireworks.forEach(fw => fw.draw());
+    }
+
+    // ========== 阶段切换 ==========
+    function setPhase(newPhase) {
+        if (newPhase === 'fu') {
+            fuAlpha = 0;
+            fuRotation = 0;
+        }
+        if (newPhase === 'blessings') {
+            blessingAlpha = 0;
+        }
+        if (newPhase === 'horseIn') {
+            horseX = -300;
+        }
+        currentPhase = newPhase;
+        phaseStartTime = performance.now();
+    }
+
+    // ========== 绘制字符马（头朝右） ==========
+    function drawHorse(x, y) {
+        ctx.save();
+        ctx.translate(x + 60, y - 10);
+        ctx.scale(-1, 1);
+        ctx.shadowColor = '#b58555';
+        ctx.shadowBlur = 20;
+        ctx.shadowOffsetY = 4;
+        ctx.font = '120px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Arial", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#6f4e2e';
+        ctx.fillText('🐎', 0, 0);
+        ctx.restore();
+
+        ctx.save();
+        ctx.fillStyle = '#aa8c6e';
+        ctx.globalAlpha = 0.25;
+        ctx.beginPath();
+        ctx.ellipse(x - 10, y + 40, 35, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // ========== 绘制横幅 ==========
+    function drawBanner(x, y, width, height) {
+        ctx.save();
+        ctx.shadowColor = '#8b5a2b';
+        ctx.shadowBlur = 16;
+
+        ctx.fillStyle = '#f1c40f';
+        ctx.beginPath();
+        ctx.roundRect(x, y, width, height, 26);
+        ctx.fill();
+
+        ctx.strokeStyle = '#b8860b';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.roundRect(x+4, y+4, width-8, height-8, 22);
+        ctx.stroke();
+
+        ctx.font = 'bold 46px "华文楷体", "KaiTi", "Microsoft YaHei", serif';
+        ctx.fillStyle = '#a52a2a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('春节快乐 马年吉祥', x + width/2, y + height/2 - 4);
+
+        ctx.fillStyle = '#b55a2b';
+        ctx.shadowBlur = 10;
+        ctx.fillRect(x-12, y+8, 14, height-16);
+        ctx.fillRect(x+width-2, y+8, 14, height-16);
+        ctx.restore();
+    }
+
+    // ========== 动画循环 ==========
+    function animate(now) {
+        const elapsed = now - phaseStartTime;
+
+        // 阶段更新
+        if (currentPhase === 'splash' && elapsed >= 1500) setPhase('countdown');
+        else if (currentPhase === 'countdown' && elapsed >= 3000) setPhase('horseIn');
+        else if (currentPhase === 'horseIn') {
+            const duration = 1300;
+            let progress = Math.min(elapsed / duration, 1);
+            horseX = -300 + (TARGET_HORSE_X_FINAL + 300) * progress;
+            bannerX = horseX + BANNER_TO_HORSE;
+            if (progress >= 1) {
+                horseX = TARGET_HORSE_X_FINAL;
+                bannerX = TARGET_BANNER_X;
+                finalHorseX = horseX;
+                finalBannerX = bannerX;
+                setPhase('horseOut');
+            }
+        }
+        else if (currentPhase === 'horseOut') {
+            const duration = 1100;
+            let progress = Math.min(elapsed / duration, 1);
+            horseX = finalHorseX + (EXIT_HORSE_X - finalHorseX) * progress;
+            bannerX = finalBannerX;
+            if (progress >= 1) {
+                horseX = EXIT_HORSE_X;
+                setPhase('fu');
+            }
+        }
+        else if (currentPhase === 'fu') {
+            const appear = 600, rotate = 450;
+            const total = appear + rotate;
+            if (elapsed <= appear) {
+                fuAlpha = Math.min(elapsed / appear, 1);
+                fuRotation = 0;
+            } else if (elapsed <= total) {
+                fuAlpha = 1;
+                let rp = (elapsed - appear) / rotate;
+                fuRotation = Math.PI * Math.min(rp, 1);
+            } else {
+                fuAlpha = 1;
+                fuRotation = Math.PI;
+                if (elapsed >= total + 300) setPhase('blessings');
+            }
+        }
+        else if (currentPhase === 'blessings') {
+            let duration = 1400;
+            blessingAlpha = Math.min(elapsed / duration, 1);
+            fuAlpha = 1;
+            fuRotation = Math.PI;
+        }
+
+        // 更新烟花状态
+        updateFireworks();
+
+        // 绘制画布
+        drawCanvas(elapsed);
+
+        requestAnimationFrame(animate);
+    }
+
+    // ========== 绘制画布 ==========
+    function drawCanvas(elapsed) {
+        ctx.clearRect(0, 0, W, H);
+
+        // 深红渐变背景
+        const grad = ctx.createLinearGradient(0, 0, W*0.8, H);
+        grad.addColorStop(0, '#bb2f2f');
+        grad.addColorStop(0.7, '#871111');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        // 金色祥云底纹
+        ctx.fillStyle = '#fdda6b';
+        ctx.globalAlpha = 0.1;
+        for (let i=0; i<10; i++) {
+            ctx.beginPath();
+            ctx.arc(100 + i*140, 120 + i*30, 80, 0, Math.PI*2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // 绘制烟花（在背景之上，其他元素之下，形成中景）
+        drawFireworks();
+
+        // 根据阶段绘制内容（这些元素会覆盖在烟花之上，但烟花依然可见）
+        if (currentPhase === 'splash') {
+            ctx.save();
+            ctx.shadowColor = '#ffd966';
+            ctx.shadowBlur = 35;
+            ctx.fillStyle = '#FFE770';
+            ctx.font = 'bold 130px "华文楷体", "KaiTi", "Microsoft YaHei", cursive';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('新春到', W/2, H/2-50);
+            ctx.restore();
+            ctx.fillStyle = '#fcc';
+            ctx.font = '50px "Segoe UI"';
+            ctx.fillText('🐎', W/2-200, H/2+70);
+            ctx.fillText('🐎', W/2+160, H/2+70);
+        }
+
+        else if (currentPhase === 'countdown') {
+            const sec = Math.max(1, 3 - Math.floor(elapsed / 1000));
+            ctx.save();
+            ctx.shadowColor = '#f5e56b';
+            ctx.shadowBlur = 45;
+            ctx.fillStyle = '#fff5cf';
+            ctx.font = 'bold 260px "Segoe UI", "Arial Black"';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(sec, W/2, H/2-40);
+            ctx.restore();
+            ctx.font = '52px "华文楷体"';
+            ctx.fillStyle = '#fad37d';
+            ctx.fillText('倒计时', W/2, H/2+130);
+        }
+
+        // 马 (horseIn / horseOut 阶段绘制)
+        if (currentPhase === 'horseIn' || currentPhase === 'horseOut') {
+            if (horseX < W + 200) drawHorse(horseX, HORSE_Y);
+        }
+
+        // 横幅 (所有非闪屏、非倒计时阶段都绘制)
+        if (currentPhase !== 'splash' && currentPhase !== 'countdown') {
+            drawBanner(bannerX, 150, BANNER_WIDTH, BANNER_HEIGHT);
+        }
+
+        // 福字 (fu / blessings)
+        if (currentPhase === 'fu' || currentPhase === 'blessings') {
+            ctx.save();
+            ctx.globalAlpha = fuAlpha;
+            ctx.shadowColor = '#f7d44a';
+            ctx.shadowBlur = 28;
+            ctx.translate(FU_X, FU_Y);
+            ctx.rotate(fuRotation);
+            ctx.font = 'bold 150px "华文楷体", "KaiTi", serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#fedb67';
+            ctx.fillText('福', 0, 0);
+            ctx.restore();
+
+            if (fuRotation > 0.2) {
+                ctx.font = '36px "KaiTi"';
+                ctx.fillStyle = '#fff0bb';
+                ctx.shadowColor = '#bb7700';
+                ctx.shadowBlur = 8;
+                ctx.fillText('福 倒 啦', FU_X + 70, FU_Y - 80);
+            }
+        }
+
+        // 祝福语 (blessings)
+        if (currentPhase === 'blessings') {
+            ctx.save();
+            ctx.globalAlpha = blessingAlpha;
+            ctx.shadowColor = '#f7c55e';
+            ctx.shadowBlur = 14;
+            ctx.font = '40px "华文楷体", "KaiTi", serif';
+            ctx.fillStyle = '#ffebaa';
+            ctx.textAlign = 'center';
+            for (let i = 0; i < blessings.length; i++) {
+                ctx.fillText(blessings[i], W/2, 520 + i * 50);
+            }
+            ctx.restore();
+
+            ctx.font = '70px "Segoe UI Emoji"';
+            ctx.fillStyle = '#ffd966';
+            ctx.globalAlpha = 0.3;
+            ctx.fillText('🐴', 100, 580);
+            ctx.fillText('🐴', W-170, 580);
+            ctx.globalAlpha = 1;
+        }
+
+        // 四周金色描边
+        ctx.strokeStyle = '#ffc857';
+        ctx.lineWidth = 12;
+        ctx.strokeRect(8, 8, W-16, H-16);
+    }
+
+    // roundRect 辅助
+    CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
+        if (w < 2 * r) r = w / 2;
+        if (h < 2 * r) r = h / 2;
+        this.moveTo(x + r, y);
+        this.lineTo(x + w - r, y);
+        this.quadraticCurveTo(x + w, y, x + w, y + r);
+        this.lineTo(x + w, y + h - r);
+        this.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        this.lineTo(x + r, y + h);
+        this.quadraticCurveTo(x, y + h, x, y + h - r);
+        this.lineTo(x, y + r);
+        this.quadraticCurveTo(x, y, x + r, y);
+        this.closePath();
+        return this;
+    };
+
+    // 点击画布添加烟花
+    canvas.addEventListener('click', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const mouseX = (e.clientX - rect.left) * scaleX;
+        spawnFireworkAt(mouseX);
+    });
+
+    // 启动
+    phaseStartTime = performance.now();
+    requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html>
